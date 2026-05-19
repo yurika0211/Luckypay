@@ -1,0 +1,26 @@
+services:
+  luckypay:
+    build: .
+    container_name: luckypay
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    environment:
+      LUCKYPAY_BIND: 0.0.0.0:3100
+      LUCKYPAY_PUBLIC_BASE_URL: http://127.0.0.1:3100
+      LUCKYPAY_DATABASE_URL: sqlite:///data/luckypay.db?mode=rwc
+      LUCKYPAY_PID: "10001"
+      LUCKYPAY_KEY: replace-with-a-long-random-secret
+      LUCKYPAY_MERCHANT_NAME: LuckyPay
+      LUCKYPAY_ADMIN_TOKEN: replace-with-admin-token
+      LUCKYPAY_METHODS: alipay,wxpay
+      LUCKYPAY_CHECKOUT_MODE: manual
+      LUCKYPAY_PAYMENT_NOTE: 付款后请备注商户订单号，管理员确认后系统会自动到账。
+      LUCKYPAY_ALIPAY_LABEL: 支付宝
+      LUCKYPAY_ALIPAY_QR_URL: ""
+      LUCKYPAY_ALIPAY_ACCOUNT: ""
+      LUCKYPAY_WXPAY_LABEL: 微信支付
+      LUCKYPAY_WXPAY_QR_URL: ""
+      LUCKYPAY_WXPAY_ACCOUNT: ""
+    volumes:
+      - ./data:/data
