@@ -52,6 +52,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/", get(handlers::dashboard))
         .route("/healthz", get(handlers::healthz))
         .route(
+            "/assets/luckypay_frontend.wasm",
+            get(handlers::frontend_wasm),
+        )
+        .route(
             "/submit.php",
             get(handlers::submit_get).post(handlers::submit_post),
         )

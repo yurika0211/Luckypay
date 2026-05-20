@@ -14,6 +14,7 @@ if [[ -f .env ]]; then
   set +a
 fi
 
+"$ROOT_DIR/scripts/build-wasm.sh"
 cargo build
 
 if [[ -f "$PID_FILE" ]]; then

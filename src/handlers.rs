@@ -3,7 +3,7 @@ use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use axum::{
     Json,
     extract::{ConnectInfo, Form, Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
 use rand::Rng;
@@ -38,6 +38,28 @@ struct NotifyReport {
 
 pub async fn healthz() -> impl IntoResponse {
     Json(json!({ "ok": true }))
+}
+
+pub async fn frontend_wasm() -> Response {
+    let path = std::env::var("LUCKYPAY_WASM_PATH")
+        .unwrap_or_else(|_| "public/luckypay_frontend.wasm".to_string());
+
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/wasm"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            format!("frontend wasm not found at {path}: {err}"),
+        )
+            .into_response(),
+    }
 }
 
 pub async fn dashboard(State(state): State<AppState>) -> impl IntoResponse {

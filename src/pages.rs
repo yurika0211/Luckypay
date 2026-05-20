@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use crate::{config::AppConfig, store::Order};
 
 pub fn dashboard_page(config: &AppConfig) -> String {
@@ -158,8 +160,40 @@ pub fn dashboard_page(config: &AppConfig) -> String {
 
   <script>
     const $ = (id) => document.getElementById(id);
+    const wasm = {{ instance: null, ready: null }};
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
     const tokenInput = $("token");
     tokenInput.value = localStorage.getItem("luckypay_admin_token") || "";
+
+    function initWasm() {{
+      if (wasm.ready) return wasm.ready;
+      wasm.ready = fetch("/assets/luckypay_frontend.wasm")
+        .then((res) => {{
+          if (!res.ok) throw new Error("WASM 加载失败");
+          return res.arrayBuffer();
+        }})
+        .then((bytes) => WebAssembly.instantiate(bytes, {{}}))
+        .then((result) => {{
+          wasm.instance = result.instance;
+          return result.instance;
+        }});
+      return wasm.ready;
+    }}
+
+    async function wasmString(fnName, payload) {{
+      const instance = await initWasm();
+      const exports = instance.exports;
+      const input = encoder.encode(payload);
+      const inputPtr = exports.lp_alloc(input.length);
+      new Uint8Array(exports.memory.buffer).set(input, inputPtr);
+      const outputPtr = exports[fnName](inputPtr, input.length);
+      const outputLen = exports.lp_output_len();
+      const output = new Uint8Array(exports.memory.buffer, outputPtr, outputLen).slice();
+      exports.lp_dealloc(inputPtr, input.length);
+      exports.lp_dealloc(outputPtr, outputLen);
+      return decoder.decode(output);
+    }}
 
     $("saveToken").onclick = () => {{
       localStorage.setItem("luckypay_admin_token", tokenInput.value.trim());
@@ -178,11 +212,6 @@ pub fn dashboard_page(config: &AppConfig) -> String {
     function fmt(ts) {{
       if (!ts) return "-";
       return new Date(ts * 1000).toLocaleString();
-    }}
-
-    function pill(value) {{
-      const cls = value === "success" ? "success" : value === "failed" ? "failed" : "pending";
-      return `<span class="pill ${{cls}}">${{value}}</span>`;
     }}
 
     async function action(path, button) {{
@@ -209,28 +238,10 @@ pub fn dashboard_page(config: &AppConfig) -> String {
         $("mPending").textContent = data.summary.pending;
         $("mSuccess").textContent = data.summary.success;
         $("mFailed").textContent = data.summary.notify_failed;
-        if (!data.orders.length) {{
-          tbody.innerHTML = `<tr><td colspan="8" class="empty">暂无订单</td></tr>`;
-          return;
-        }}
-        tbody.innerHTML = data.orders.map((o) => {{
-          const payButton = o.status === "pending"
-            ? `<button class="green" data-act="/admin/orders/${{o.trade_no}}/mark-paid">确认</button>`
-            : "";
-          const notifyButton = o.status === "success"
-            ? `<button data-act="/admin/orders/${{o.trade_no}}/notify">通知</button>`
-            : "";
-          return `<tr>
-            <td class="mono">${{o.trade_no}}</td>
-            <td class="mono">${{o.out_trade_no}}</td>
-            <td>${{o.money}}</td>
-            <td>${{o.type}}</td>
-            <td>${{pill(o.status)}}</td>
-            <td>${{pill(o.notify_status)}} · ${{o.notify_attempts}}</td>
-            <td>${{fmt(o.created_at)}}</td>
-            <td class="actions">${{payButton}}${{notifyButton}}<a href="/checkout/${{o.trade_no}}" target="_blank"><button>打开</button></a></td>
-          </tr>`;
-        }}).join("");
+        tbody.innerHTML = await wasmString("lp_render_orders_json", JSON.stringify(data));
+        tbody.querySelectorAll("time[data-ts]").forEach((el) => {{
+          el.textContent = fmt(Number(el.getAttribute("data-ts")));
+        }});
         tbody.querySelectorAll("button[data-act]").forEach((btn) => {{
           btn.onclick = () => action(btn.getAttribute("data-act"), btn);
         }});
@@ -275,7 +286,7 @@ pub fn checkout_page(order: &Order, config: &AppConfig, can_self_complete: bool)
     } else {
         r#"<button class="button" type="button" disabled>等待确认</button>"#.to_string()
     };
-    let instruction = payment_instruction_html(order, config, can_self_complete);
+    let checkout_payload = checkout_payload_json(order, config, can_self_complete);
 
     format!(
         r###"<!doctype html>
@@ -379,9 +390,38 @@ pub fn checkout_page(order: &Order, config: &AppConfig, can_self_complete: bool)
       <dt>商户订单</dt><dd class="mono">{out_trade_no}</dd>
       <dt>平台订单</dt><dd class="mono">{trade_no}</dd>
     </dl>
-    {instruction}
+    <div id="payment-instruction"></div>
     <section class="foot">{action}</section>
   </main>
+  <script type="application/json" id="checkout-payload">{checkout_payload}</script>
+  <script>
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+
+    async function wasmString(fnName, payload) {{
+      const res = await fetch("/assets/luckypay_frontend.wasm");
+      if (!res.ok) throw new Error("WASM 加载失败");
+      const bytes = await res.arrayBuffer();
+      const result = await WebAssembly.instantiate(bytes, {{}});
+      const exports = result.instance.exports;
+      const input = encoder.encode(payload);
+      const inputPtr = exports.lp_alloc(input.length);
+      new Uint8Array(exports.memory.buffer).set(input, inputPtr);
+      const outputPtr = exports[fnName](inputPtr, input.length);
+      const outputLen = exports.lp_output_len();
+      const output = new Uint8Array(exports.memory.buffer, outputPtr, outputLen).slice();
+      exports.lp_dealloc(inputPtr, input.length);
+      exports.lp_dealloc(outputPtr, outputLen);
+      return decoder.decode(output);
+    }}
+
+    wasmString(
+      "lp_render_checkout_instruction_json",
+      document.getElementById("checkout-payload").textContent
+    ).then((html) => {{
+      document.getElementById("payment-instruction").innerHTML = html;
+    }}).catch(() => {{}});
+  </script>
 </body>
 </html>"###,
         title = title,
@@ -393,51 +433,21 @@ pub fn checkout_page(order: &Order, config: &AppConfig, can_self_complete: bool)
         status_class = status_class,
         out_trade_no = escape_html(&order.out_trade_no),
         trade_no = escape_html(&order.trade_no),
-        instruction = instruction,
+        checkout_payload = escape_html(&checkout_payload),
         action = action,
     )
 }
 
-fn payment_instruction_html(order: &Order, config: &AppConfig, can_self_complete: bool) -> String {
-    if order.status == "success" || can_self_complete {
-        return String::new();
-    }
-
+fn checkout_payload_json(order: &Order, config: &AppConfig, can_self_complete: bool) -> String {
     let instruction = config.payment_instruction(&order.payment_type);
-    let label = instruction
-        .map(|item| item.label.as_str())
-        .unwrap_or(order.payment_type.as_str());
-    let qr_html = instruction
-        .and_then(|item| item.qr_url.as_deref())
-        .map(|url| {
-            format!(
-                r#"<div class="qr"><img src="{}" alt="{} 收款码"></div>"#,
-                escape_html(url),
-                escape_html(label)
-            )
-        })
-        .unwrap_or_else(|| r#"<div class="qr"><p>未配置该支付方式的收款码</p></div>"#.to_string());
-    let account_html = instruction
-        .and_then(|item| item.account.as_deref())
-        .map(|account| {
-            format!(
-                r#"<div class="account"><span>收款账号</span><span class="mono">{}</span></div>"#,
-                escape_html(account)
-            )
-        })
-        .unwrap_or_default();
-    let note = instruction
-        .and_then(|item| item.note.as_deref())
-        .or(config.payment_note.as_deref())
-        .unwrap_or("付款后请等待管理员确认，订单完成后系统会自动回调商户。");
-
-    format!(
-        r#"<section class="paybox"><h2>{}</h2>{}{}<p>{}</p></section>"#,
-        escape_html(label),
-        qr_html,
-        account_html,
-        escape_html(note)
-    )
+    json!({
+        "status": &order.status,
+        "can_self_complete": can_self_complete,
+        "payment_type": &order.payment_type,
+        "instruction": instruction,
+        "payment_note": &config.payment_note,
+    })
+    .to_string()
 }
 
 pub fn message_page(title: &str, message: &str) -> String {

@@ -26,7 +26,11 @@ cargo run
 ./scripts/stop.sh
 ```
 
-默认监听 `0.0.0.0:3100`，SQLite 数据库为 `luckypay.db`。
+默认监听 `0.0.0.0:3100`，SQLite 数据库为 `luckypay.db`。前端交互由 Rust 编译到 `public/luckypay_frontend.wasm`，`./scripts/start.sh` 会自动构建这个 WASM 文件；手动运行 `cargo run` 前先执行：
+
+```bash
+./scripts/build-wasm.sh
+```
 
 关键环境变量：
 

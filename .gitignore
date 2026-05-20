@@ -1,5 +1,7 @@
 /target
+/frontend-wasm/target
 *.db
 *.db-shm
 *.db-wal
 .env
+public/*.wasm
